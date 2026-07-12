@@ -51,6 +51,16 @@ def sample_film(app):
         return film.id
 
 
+@pytest.fixture
+def second_user(app):
+    """A second user, distinct from sample_user, for cross-user tests."""
+    with app.app_context():
+        user = User(username="testuser2", email="test2@example.com")
+        db.session.add(user)
+        db.session.commit()
+        return user.id
+
+
 # ── Basic add ───────────────────────────────────────────────────────────────
 
 def test_add_to_watchlist_creates_entry(app, sample_user, sample_film):
@@ -130,3 +140,25 @@ def test_remove_from_watchlist_not_present_raises(app, sample_user, sample_film)
     with app.app_context():
         with pytest.raises(NotOnWatchlistError):
             remove_from_watchlist(user_id=sample_user, film_id=sample_film)
+
+
+# ── Dedup is scoped per-user (edge case) ──────────────────────────────────────
+
+def test_add_to_watchlist_same_film_different_users_both_succeed(
+    app, sample_user, second_user, sample_film
+):
+    """
+    The dedup check added for Comment 2 should be scoped per-user: two
+    different users adding the same film to their own watchlists should
+    both succeed, since the AlreadyOnWatchlistError check filters by
+    (user_id, film_id), not film_id alone.
+    """
+    with app.app_context():
+        entry_1 = add_to_watchlist(user_id=sample_user, film_id=sample_film)
+        entry_2 = add_to_watchlist(user_id=second_user, film_id=sample_film)
+
+        assert entry_1.user_id != entry_2.user_id
+        assert entry_1.film_id == entry_2.film_id
+
+        count = WatchlistEntry.query.filter_by(film_id=sample_film).count()
+        assert count == 2
